@@ -1,0 +1,85 @@
+name: Verify and update Oficina CAM
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '27 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cask-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      digest: ${{ steps.plan.outputs.digest }}
+      changed: ${{ steps.plan.outputs.changed }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: node --test .github/release.test.mjs
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/release.mjs plan
+
+  mac:
+    needs: check
+    if: github.event_name != 'schedule' || needs.check.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            cpu: arm64
+          - os: macos-15-intel
+            cpu: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify current and previous DMGs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.check.outputs.digest }}
+        run: node .github/release.mjs stage "$DIGEST"
+      - name: Check Homebrew lifecycle and report macOS launch policy
+        env:
+          CPU: ${{ matrix.cpu }}
+          CHANGED: ${{ needs.check.outputs.changed }}
+        run: bash .github/lifecycle.sh
+
+  publish:
+    needs: [check, mac]
+    if: >-
+      github.ref == 'refs/heads/main' && needs.check.outputs.changed == 'true' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Publish only the reviewed cask bytes tested on both Macs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.check.outputs.digest }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          node .github/release.mjs publish "$DIGEST"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- Casks/oficina-cam.rb
+          git commit -m "Oficina CAM $VERSION"
+          git push origin HEAD:main
