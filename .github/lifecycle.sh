@@ -26,7 +26,7 @@ check_app() {
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$info")" = com.alexcampos.oficinacam
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info")" = "$expected"
   executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$info")
-  lipo -verify_arch "$CPU" "$app/Contents/MacOS/$executable"
+  lipo "$app/Contents/MacOS/$executable" -verify_arch "$CPU"
   codesign --verify --deep --strict --verbose=2 "$app"
   shasum -a 256 -c "$RUNNER_TEMP/user-data.txt"
   echo "Verified $expected on $CPU"
